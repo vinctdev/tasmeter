@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="refresh" content="300">
+    <title>Tasmeter</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
+    <style>
+        :root { --bg: #050505; --card: #121212; --border: #252525; --dim: #aaaaaa; --blue: #00f2ff; --green: #39ff14; --red: #ff004c; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: #ffffff; font-family: Arial, Helvetica, "Liberation Sans", sans-serif; line-height: 1.5; }
+        main { max-width: 1200px; margin: 0 auto; padding: 1.5rem 1rem; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+        h1 { margin: 0; font-size: 1.75rem; display: flex; align-items: center; gap: 0.6rem; }
+        h1 img { height: 2.25rem; }
+        h2 { margin: 0 0 1.5rem; font-size: 1.25rem; }
+        .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-bottom: 1rem; }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 1.5rem; }
+        .card.compact { padding: 1rem; }
+        .label { color: var(--dim); font-weight: 700; text-transform: uppercase; font-size: 0.875rem; margin-bottom: 0.25rem; }
+        .value { font-size: 2.5rem; font-weight: 800; line-height: 1.2; }
+        .unit { font-size: 1.5rem; font-weight: 400; }
+        .dim { color: var(--dim); }
+        .period { text-align: center; }
+        .period .value { font-size: 1.75rem; font-weight: 400; }
+        .muted { color: var(--dim); font-size: 0.875rem; }
+        .blue { color: var(--blue); text-shadow: 0 0 10px rgba(0, 242, 255, 0.3); }
+        .green { color: var(--green); text-shadow: 0 0 10px rgba(57, 255, 20, 0.3); }
+        .badge { padding: 0.3rem 0.8rem; border-radius: 20px; font-size: 0.7rem; font-weight: 700; background: var(--red); animation: pulse 2s infinite; }
+        .badge.stale { background: #444444; animation: none; }
+        @keyframes pulse { 50% { opacity: 0.5; } }
+        .price { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+        input { width: 50%; padding: 0.25rem 0.5rem; background: #1a1a1a; border: 1px solid #333333; border-radius: 6px; color: #ffffff; font-weight: 700; }
+        .chart { position: relative; height: 320px; }
+        .chart.small { height: 220px; }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1><img src="{{ url_for('static', filename='logo.svg') }}" alt=""> <span class="blue">Tasmeter</span></h1>
+        <span class="badge{% if stale %} stale{% endif %}">{{ 'NO RECENT DATA' if stale else 'LIVE' }}</span>
+    </header>
+
+    <div class="grid">
+        <div class="card">
+            <div class="label">Current power</div>
+            <div class="value green">{{ '%.0f' % latest.power_w if latest else 'n/a' }} <span class="unit">W</span></div>
+            <div class="muted">Received: <span style="color: #ffffff">{{ latest.received_at[11:19] if latest else 'never' }}</span></div>
+        </div>
+        <div class="card">
+            <div class="label">Meter reading</div>
+            <div class="value">{{ '%.2f' % latest.energy_total_kwh if latest else 'n/a' }} <span class="unit dim">kWh</span></div>
+            <div class="muted">&nbsp;</div>
+        </div>
+        <div class="card">
+            <div class="label">Cost today</div>
+            <div class="value blue"><span id="cost">n/a</span> {{ settings.currency }}</div>
+            <label class="price muted">
+                <input type="text" inputmode="decimal" id="price" value="{{ '%.2f' % settings.price_per_kwh }}">
+                {{ settings.currency }}/kWh
+            </label>
+        </div>
+    </div>
+
+    <div class="grid">
+        {% for label, value in [('Today', today), ('This week', week), ('This month', month)] %}
+        <div class="card compact period">
+            <div class="label">{{ label }}</div>
+            <div class="value">{{ '%.2f' % value if value is not none else 'n/a' }} kWh</div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="card" style="margin-bottom: 1rem">
+        <h2>Power, last 24 hours (W)</h2>
+        <div class="chart"><canvas id="history"></canvas></div>
+    </div>
+
+    <div class="grid">
+        <div class="card compact"><div class="label">Days (kWh)</div><div class="chart small"><canvas id="days"></canvas></div></div>
+        <div class="card compact"><div class="label">Weeks (kWh)</div><div class="chart small"><canvas id="weeks"></canvas></div></div>
+        <div class="card compact"><div class="label">Months (kWh)</div><div class="chart small"><canvas id="months"></canvas></div></div>
+    </div>
+</main>
+
+<script id="data" type="application/json">{{ {'today': today, 'charts': charts}|tojson }}</script>
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+    const data = JSON.parse(document.getElementById('data').textContent);
+
+    const price = document.getElementById('price');
+    const cost = document.getElementById('cost');
+    function updateCost() {
+        // Accept both "0.35" and "0,35".
+        const value = Number(price.value.trim().replace(',', '.'));
+        if (data.today !== null) cost.textContent = Number.isFinite(value) && value >= 0 ? (data.today * value).toFixed(2) : 'n/a';
+    }
+    price.addEventListener('input', updateCost);
+    updateCost();
+
+    // Format axis numbers the same way for every browser language (3,500 rather than 3.500).
+    Chart.defaults.locale = 'en-US';
+    Chart.defaults.color = '#bbbbbb';
+    Chart.defaults.borderColor = '#222222';
+    Chart.defaults.maintainAspectRatio = false;
+    Chart.defaults.plugins.legend.display = false;
+    const yAxis = { beginAtZero: true, grid: { color: '#1a1a1a' } };
+
+    if (data.charts.history) {
+        new Chart(document.getElementById('history'), {
+            type: 'line',
+            data: {
+                labels: data.charts.history.labels,
+                datasets: [{
+                    data: data.charts.history.values,
+                    borderColor: '#39ff14', backgroundColor: 'rgba(57, 255, 20, 0.05)',
+                    fill: true, tension: 0.4, pointRadius: 0, pointHoverRadius: 6, borderWidth: 3
+                }]
+            },
+            options: {
+                interaction: { intersect: false, mode: 'index' },
+                scales: { y: yAxis, x: { grid: { display: false }, ticks: { maxTicksLimit: 12 } } }
+            }
+        });
+    }
+
+    for (const [id, color] of [['days', '#00d4ff'], ['weeks', '#cc00ff'], ['months', '#ff8c00']]) {
+        const series = data.charts[id];
+        if (!series) continue;
+        new Chart(document.getElementById(id), {
+            type: 'bar',
+            data: { labels: series.labels, datasets: [{ data: series.values, backgroundColor: color, borderRadius: 6 }] },
+            options: { scales: { y: yAxis } }
+        });
+    }
+</script>
+</body>
+</html>
